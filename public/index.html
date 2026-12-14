@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Help shape a shared engineering workspace and maker space for students and builders."
+    />
+    <title>Engineering Hub — A place to build</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="survey-view">
+      <header class="survey-header">
+        <div class="wrap">
+          <h1>Help us build a hub for engineering students</h1>
+          <p class="sub">
+            Workspace, reliable power and internet, practical tools and
+            project guidance. About 5 minutes. Your answers are used only for
+            this project.
+          </p>
+          <div class="trace" id="p"></div>
+        </div>
+      </header>
+
+      <main class="wrap">
+        <form id="f" class="card" novalidate></form>
+        <div id="done" class="card" hidden>
+          <h2>Thank you!</h2>
+          <p>
+            Your answers help decide what we build first. Know someone who
+            should add theirs?
+          </p>
+          <a class="btn" id="share" target="_blank" rel="noopener">
+            Share on WhatsApp
+          </a>
+        </div>
+      </main>
+    </div>
+
+    <script src="questions.js"></script>
+    <script>
+      const done = document.getElementById("done");
+      const f = document.getElementById("f");
+      const P = document.getElementById("p");
+      const Q = {};
+      let step = 0;
+      let A = {};
+
+      try {
+        A = JSON.parse(localStorage.getItem("draft") || "{}");
+      } catch {}
+
+      SURVEY.forEach((section) =>
+        section.qs.forEach((question) => (Q[question.id] = question)),
+      );
+
+      const esc = (s) =>
+        String(s).replace(/[&<>"]/g, (c) =>
+          ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+        );
+
+      function field(q) {
+        const a = A[q.id];
+        let h = "";
+
+        if (q.type == "text") {
+          h = `<input type="text" data-id="${q.id}" value="${esc(a || "")}">`;
+        } else if (q.type == "email") {
+          h = `<input type="email" autocomplete="email" data-id="${q.id}" value="${esc(a || "")}">`;
+        } else if (q.type == "long") {
+          h = `<textarea rows="4" data-id="${q.id}">${esc(a || "")}</textarea>`;
+        } else if (q.type == "select") {
+          h = `<select data-id="${q.id}"><option value="">Choose…</option>${q.opts.map((o) => `<option ${a == o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+        } else if (q.type == "radio") {
+          h = q.opts
+            .map(
+              (o) =>
+                `<label class="opt"><input type="radio" name="${q.id}" data-id="${q.id}" value="${esc(o)}" ${a == o ? "checked" : ""}>${esc(o)}</label>`,
+            )
+            .join("");
+        } else if (q.type == "check") {
+          h =
+            (q.max ? `<small>Choose up to ${q.max}</small>` : "") +
+            q.opts
+              .map(
+                (o) =>
+                  `<label class="opt"><input type="checkbox" data-id="${q.id}" value="${esc(o)}" ${(a || []).includes(o) ? "checked" : ""}>${esc(o)}</label>`,
+              )
+              .join("");
+        } else if (q.type == "scale") {
+          h = `<div class="scale">${[1, 2, 3, 4, 5].map((n) => `<label class="opt"><input type="radio" name="${q.id}" data-id="${q.id}" value="${n}" ${a == n ? "checked" : ""}>${n}</label>`).join("")}</div><small>1 = not likely, 5 = very likely</small>`;
+        } else if (q.type == "grid") {
+          h = q.rows
+            .map(
+              (r) =>
+                `<p style="margin:10px 0 4px"><b>${esc(r)}</b></p><select data-id="${q.id}" data-row="${esc(r)}"><option value="">Choose…</option>${q.opts.map((o) => `<option ${a && a[r] == o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`,
+            )
+            .join("");
+        }
+
+        const hidden = q.when && A[q.when.id] != q.when.value ? "hidden" : "";
+        return `<div class="q" data-question="${q.id}" ${hidden}><b class="${q.req ? "req" : ""}">${esc(q.t)}</b>${h}<div class="err" data-err="${q.id}"></div></div>`;
+      }
+
+      function read() {
+        f.querySelectorAll("[data-id]").forEach((el) => {
+          if (el.closest(".q").hidden) return;
+
+          const id = el.dataset.id;
+          const q = Q[id];
+
+          if (q.type == "check") {
+            A[id] = [...f.querySelectorAll(`[data-id="${id}"]:checked`)].map(
+              (element) => element.value,
+            );
+          } else if (q.type == "radio" || q.type == "scale") {
+            const checked = f.querySelector(`[data-id="${id}"]:checked`);
+            A[id] = checked ? checked.value : "";
+          } else if (q.type == "grid") {
+            A[id] =
+              A[id] && typeof A[id] == "object" ? A[id] : {};
+            A[id][el.dataset.row] = el.value;
+          } else {
+            A[id] = el.value.trim();
+          }
+        });
+
+        syncQuestionVisibility();
+
+        try {
+          localStorage.setItem("draft", JSON.stringify(A));
+        } catch {}
+      }
+
+      function syncQuestionVisibility() {
+        f.querySelectorAll(".q[data-question]").forEach((container) => {
+          const q = Q[container.dataset.question];
+          const visible = !q.when || A[q.when.id] == q.when.value;
+          container.hidden = !visible;
+
+          if (!visible) {
+            delete A[q.id];
+            const input = container.querySelector(`[data-id="${q.id}"]`);
+            if (input) input.value = "";
+          }
+        });
+      }
+
+      const ok = (q) => {
+        if (q.when && A[q.when.id] != q.when.value) return true;
+
+        const a = A[q.id];
+        const answered =
+          !q.req ||
+          (q.type == "grid"
+            ? q.rows.every((row) => a && a[row])
+            : Array.isArray(a)
+              ? a.length
+              : a);
+        const validEmail =
+          q.type != "email" ||
+          !a ||
+          f.querySelector(`[data-id="${q.id}"]`).validity.valid;
+
+        return Boolean(answered) && validEmail;
+      };
+
+      function show() {
+        const s = SURVEY[step];
+        P.style.setProperty("--f", step / (SURVEY.length - 1));
+        P.innerHTML = SURVEY.map(
+          (_, i) =>
+            `<i class="${i <= step ? "on" : ""}" title="${esc(SURVEY[i].title)}"></i>`,
+        ).join("");
+
+        f.innerHTML = `<h2>${esc(s.title)}</h2>${s.qs.map(field).join("")}<input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true"><div class="nav">${step ? '<button type="button" class="ghost" id="b">Back</button>' : "<span></span>"}<button type="button" id="n">${step == SURVEY.length - 1 ? "Send my answers" : "Next"}</button></div>`;
+        syncQuestionVisibility();
+        scrollTo(0, 0);
+      }
+
+      f.addEventListener("input", read);
+      f.addEventListener("change", (e) => {
+        const q = Q[e.target.dataset.id];
+        if (
+          q &&
+          q.max &&
+          e.target.checked &&
+          f.querySelectorAll(`[data-id="${q.id}"]:checked`).length > q.max
+        ) {
+          e.target.checked = false;
+        }
+        read();
+      });
+
+      f.addEventListener("click", async (e) => {
+        if (e.target.id == "b") {
+          read();
+          step--;
+          show();
+        }
+
+        if (e.target.id != "n") return;
+
+        read();
+        f.querySelectorAll("[data-err]").forEach((element) => {
+          element.textContent = "";
+        });
+
+        const bad = SURVEY[step].qs.filter((question) => !ok(question));
+        if (bad.length) {
+          bad.forEach((question) => {
+            f.querySelector(`[data-err="${question.id}"]`).textContent =
+              question.type == "email" && A[question.id]
+                ? "Enter a valid email address."
+                : "Please answer this question.";
+          });
+          f.querySelector(`[data-err="${bad[0].id}"]`).scrollIntoView({
+            block: "center",
+          });
+          return;
+        }
+
+        if (step < SURVEY.length - 1) {
+          step++;
+          show();
+          return;
+        }
+
+        e.target.disabled = true;
+        e.target.textContent = "Sending…";
+
+        const r = await fetch("/api/responses", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...A,
+            website: f.querySelector("[name=website]").value,
+          }),
+        }).catch(() => null);
+
+        if (r && r.ok) {
+          localStorage.removeItem("draft");
+          f.hidden = true;
+          done.hidden = false;
+          document.getElementById("share").href =
+            "https://wa.me/?text=" +
+            encodeURIComponent(
+              "Help shape an engineering hub for students and makers. Take the 5-minute survey: " +
+                location.origin,
+            );
+        } else {
+          e.target.disabled = false;
+          e.target.textContent = "Send my answers";
+          alert("Your answers were not sent. Check your connection and try again.");
+        }
+      });
+
+      show();
+    </script>
+  </body>
+</html>

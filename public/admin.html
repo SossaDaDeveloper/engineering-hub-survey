@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Survey results</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="wrap wide">
+        <h1>Survey results</h1>
+        <p class="sub">Refresh the page to load new responses.</p>
+      </div>
+    </header>
+
+    <main class="wrap wide">
+      <div class="card tools">
+        <input id="s" type="text" placeholder="Search all answers" />
+        <select id="lv">
+          <option value="">All levels</option>
+        </select>
+        <button onclick="csv()">Download CSV</button>
+        <button
+          class="ghost"
+          onclick="dl('backup.json', JSON.stringify(ALL, null, 1), 'application/json')"
+        >
+          Backup JSON
+        </button>
+      </div>
+      <div id="app"></div>
+    </main>
+
+    <script src="questions.js"></script>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s ?? "").replace(/[&<>"]/g, (c) =>
+          ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+        );
+      const key = sessionStorage.k || (sessionStorage.k = prompt("Admin password") || "");
+      let ALL = [];
+
+      const dl = (name, text, mimeType) => {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([text], { type: mimeType }));
+        a.download = name;
+        a.click();
+      };
+
+      const flat = (response, question) => {
+        const value = response.a[question.id];
+        return question.type == "grid"
+          ? Object.entries(value || {})
+              .map((entry) => entry.join(": "))
+              .join(" | ")
+          : Array.isArray(value)
+            ? value.join("; ")
+            : (value ?? "");
+      };
+
+      function csv() {
+        const questions = SURVEY.flatMap((section) => section.qs);
+        const cell = (value) => {
+          value = String(value);
+          if (/^[=+\-@]/.test(value)) value = "'" + value;
+          return '"' + value.replace(/"/g, '""') + '"';
+        };
+
+        dl(
+          "responses.csv",
+          [
+            ["Time", ...questions.map((question) => question.t)],
+            ...ALL.map((response) => [
+              response.at,
+              ...questions.map((question) => flat(response, question)),
+            ]),
+          ]
+            .map((row) => row.map(cell).join(","))
+            .join("\n"),
+          "text/csv",
+        );
+      }
+
+      fetch("/api/responses", { headers: { "x-admin": key } })
+        .then((response) => {
+          if (!response.ok) {
+            sessionStorage.removeItem("k");
+            throw response.status == 401
+              ? 401
+              : new Error("Server returned " + response.status);
+          }
+          return response.json();
+        })
+        .then((data) => {
+          ALL = data;
+          [...new Set(data.map((response) => response.a.level).filter(Boolean))]
+            .sort()
+            .forEach((level) => $("lv").add(new Option(level)));
+          ["lv", "s"].forEach((id) => ($(id).oninput = render));
+          render();
+        })
+        .catch((error) => {
+          const message =
+            error === 401
+              ? "Wrong password. Refresh the page to try again."
+              : error instanceof Error
+                ? error.message
+                : "Unable to load survey responses.";
+          $("app").innerHTML = `<div class="card">${esc(message)}</div>`;
+        });
+
+      function render() {
+        const level = $("lv").value;
+        const search = $("s").value.toLowerCase();
+        const D = ALL.filter(
+          (response) =>
+            (!level || response.a.level == level) &&
+            (!search || JSON.stringify(response.a).toLowerCase().includes(search)),
+        );
+        const n = D.length || 1;
+
+        const mode = (id) => {
+          const counts = {};
+          D.forEach((response) => {
+            if (response.a[id]) {
+              counts[response.a[id]] = (counts[response.a[id]] || 0) + 1;
+            }
+          });
+          return (
+            Object.entries(counts).sort((a, b) => b[1] - a[1])[0] || [
+              "none yet",
+            ]
+          )[0];
+        };
+
+        const lk = D.map((response) => +response.a.likely).filter(Boolean);
+        const f = D.filter((response) =>
+          ["Yes", "Maybe"].includes(response.a.founding),
+        ).length;
+        const low = D.filter((response) =>
+          ["Less than 1 hour", "1 to 2 hours"].includes(
+            (response.a.hours || {}).Power,
+          ),
+        ).length;
+
+        const st = (value, label) =>
+          `<div class="stat"><b>${esc(value)}</b>${label}</div>`;
+        let h = `<div class="stats">${st(D.length, "responses")}${st(Math.round((f / n) * 100) + "%", "would join as founding members")}${st(lk.length ? (lk.reduce((a, b) => a + b) / lk.length).toFixed(1) : "none yet", "average weekly use, out of 5")}${st(mode("price"), "most common price")}${st(Math.round((low / n) * 100) + "%", "get under 3 hours of reliable power")}</div>`;
+
+        const bars = (title, pairs) =>
+          `<div class="card"><h2>${esc(title)}</h2>${pairs.map(([label, count]) => `<div class="row"><span>${esc(label)}</span><div class="bar"><i style="width:${(count / n) * 100}%"></i></div><b>${count} (${Math.round((count / n) * 100)}%)</b></div>`).join("")}</div>`;
+
+        SURVEY.forEach((section) =>
+          section.qs.forEach((question) => {
+            const answer = (response) => response.a[question.id];
+            const options =
+              question.type == "scale"
+                ? ["1", "2", "3", "4", "5"]
+                : question.opts;
+
+            if (question.type == "grid") {
+              question.rows.forEach(
+                (row) =>
+                  (h += bars(
+                    row + ": reliable hours per day",
+                    options.map((option) => [
+                      option,
+                      D.filter(
+                        (response) => (answer(response) || {})[row] == option,
+                      ).length,
+                    ]),
+                  )),
+              );
+            } else if (question.type == "check") {
+              h += bars(
+                question.t,
+                options.map((option) => [
+                  option,
+                  D.filter((response) =>
+                    (answer(response) || []).includes(option),
+                  ).length,
+                ]),
+              );
+            } else if (options) {
+              h += bars(
+                question.t,
+                options.map((option) => [
+                  option,
+                  D.filter((response) => answer(response) == option).length,
+                ]),
+              );
+            } else if (question.show) {
+              h += `<div class="card"><h2>${esc(question.t)}</h2>${D.map(answer).filter(Boolean).map((value) => `<div class="quote">${esc(value)}</div>`).join("") || "<small>No answers yet.</small>"}</div>`;
+            }
+          }),
+        );
+
+        h += `<div class="card scroll"><h2>All responses</h2><table><tr><th>Time<th>Name<th>School<th>Department<th>Level<th>Founding<th>Email<th>Contact</tr>${D.map((response) => `<tr><td>${response.at.slice(0, 16).replace("T", " ")}<td>${esc(response.a.name)}<td>${esc(response.a.school)}<td>${esc(response.a.dept)}<td>${esc(response.a.level)}<td>${esc(response.a.founding)}<td>${esc(response.a.email)}<td>${esc(response.a.contact)}`).join("")}</table></div>`;
+        $("app").innerHTML = h;
+      }
+    </script>
+  </body>
+</html>
